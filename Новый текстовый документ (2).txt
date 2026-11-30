@@ -1,3 +1,5 @@
+[notice] To update, run: python.exe -m pip install --upgrade pip
+aioquic 1.9.2
 Objective
 Independently research Dom.ru (ER-Telecom, Rostov-on-Don) TSPU DPI on this PC and develop original zapret2 (winws2.exe) Lua modules/strategies that bypass throttling for YouTube 4K (including foreign GGC), Discord (chat/voice/streams), Cloudflare (no 16 KB freeze) and games without VPN, then leave the best strategy running.
 Requirements
@@ -9,60 +11,59 @@ Final report must cover: TSPU findings, new Lua modules/mechanics, live measurem
 Best strategy must remain actively running; Acrylic/AcrylicUpstream/nginx must be confirmed working.
 Decisions
 Use one-time UAC-elevated background job-server (agent runs as Medium integrity, UAC enabled) to control service/winws2.
-Build own test harness in _zapret_rnd: strategy .args files → admin job stops zapret service, starts winws2.exe from final build, runs benchmark, kills it.
-A/B benchmark baseline: current service config (T02_zephyron_current), Flowseal ALT14 (T01), empty engine (T00), then ablation matrix and custom Lua.
-Served from local GGC rr2---sn-xguxaxjvh-8v1s.googlevideo.com → 188.234.138.173 (Dom.ru/ER-Telecom), foreign rr1---sn-aj5go5-53.googlevideo.com → 173.194.151.65.
-curl reports conn=0.000 on TLS-stage timeouts (misleading); Python sockets confirm TCP connects. Use --ssl-no-revoke to avoid false Schannel (35) CRYPT_E_REVOCATION_OFFLINE.
-Next method: custom rnd_fastack.lua to eliminate delayed-ACK latency after the 1–2 byte ServerHello segment (module just written, untested).
+A/B benchmark harness in _zapret_rnd: strategy .args files → admin job stops zapret service, starts winws2.exe from final build, runs benchmark, kills it.
+Adopted new module rnd_fastack.lua: remembers ClientHello and sends an immediate full-window ACK on the first inbound ServerHello byte; requires --wf-tcp-in=443 and --in-range=-s4096 to see inbound data.
+Added IP-based pre-profile GGC pre (T09) to apply wssize_compensate + wssize:wsize=1:scale=1 from the SYN for 188.234.128.0/17,173.194.0.0/16, avoiding hostname-unknown scale=8 (256-byte first segment) and the ~1 s RTO cut.
+Kept --wf-tcp-in=443 because window/RTT cap (~131 KB) is acceptable; wssize:scale=1 is mandatory to force a 2-byte first ServerHello segment.
+Debug runs confirmed rnd_fastack fires ("fast ACK win=65535 got=0 plen=2"); debug logging floods 300k+ lines and collapses throughput, so benchmark configs are debug-free.
 Work State
 Completed
 Rollback snapshot: _zapret_rnd\state\C_zapret_BEFORE.zip, service sc qc output, hosts backup, file list.
-Downloaded/unpacked sources: zapret2-master (v1.0.7, lua_compat_ver 6), zapret-discord-youtube-main, Zephyron-zephyron (branch zephyron, not main).
-Studied Lua API (nfq2/lua.c function table, manual sections, markers, wssize, fake, multidisorder, fakedsplit, dis_reverse, find_tcp_option), blobs.lua, Zephyron video-window.lua.
+Downloaded/unpacked sources: zapret2-master (v1.0.7, lua_compat_ver 6), zapret-discord-youtube-main, Zephyron-zephyron (branch zephyron).
+Studied Lua API (nfq2/lua.c, manual sections, markers, wssize, fake, multidisorder, rawsend_dissect, dis_reverse, find_tcp_option), blobs.lua, Zephyron video-window.lua.
 Built final skeleton zapret_DomRu_RnD (bin/lua/lists/logs/tests) from C:\zapret; added Radmin exclusions to user lists.
-Elevation + job-server working (admin\launch_elevated.ps1, jobserver.ps1, invoke_admin.ps1, run_test.ps1, run_quick.ps1).
-Baselines measured (see Important Context).
-Ablation found critical combo: wssize_compensate + wssize:wsize=1:scale=1 + fake:blob=zero4:tcp_ts=-600000:ip_id=zero:repeats=11 + multidisorder:pos=1,host+2,sld+2,sld+5,sniext+1,sniext+2,endhost-2:seqovl=1 = T02, 7/8 GGC success; removing window, reducing repeats to 1, or simplifying positions → 0/8.
-Wrote rnd_fastack.lua (Sends immediate full-window ACK on first inbound payload after ClientHello).
+Elevation + job-server working (admin\launch_elevated.ps1, jobserver.ps1, invoke_admin.ps1, run_test.ps1, run_quick.ps1, start_only.ps1).
+Baselines measured: T02 (7/8), ALT14 (2/3), empty T00 (naked failures), ablation A02–A13; critical combo = wssize_compensate + wssize:wsize=1:scale=1 + fake:blob=zero4:tcp_ts=-600000:ip_id=zero:repeats=11 + multidisorder:pos=1,host+2,sld+2,sld+5,sniext+1,sniext+2,endhost-2:seqovl=1.
+Wrote and integrated rnd_fastack.lua; T04/T08/T09 all 8/8 GGC.
+T09 live measurements (strategy currently running as PID 13092): yt-page TLS 0.124 s / total 0.50 s; Discord TLS 0.12–0.17 s; Cloudflare 10 MB @ 11.3 MB/s, 50 MB @ 28.5 MB/s (no freeze); GGC rr2 TLS 0.276–0.418 s, 10 MB chunk @ 9.47 MB/s; single 100 MB chunk @ 4.2 MB/s sustained; 4 parallel × 20 MB = 13.08 MB/s aggregate.
+Fresh 4K VP9 URL (itag 315) saved to bench\yt_url_fresh.txt; host rr2---sn-xguxaxjvh-8v1s.googlevideo.com.
+Discord endpoints verified reachable (discord.com 200, gateway 404, cdn 403, discord.media 520, media.discordapp.net 403 — all TLS OK).
+aioquic 1.9.2 installed for upcoming QUIC tests.
 Active
-Integrate/test rnd_fastack.lua into T02 chain to cut rr1 handshake from ~0.6 s toward ~0.25 s while keeping 7–8/8 reliability.
-Measure foreign rr1 video chunk throughput with redirect-following (curl -L now enabled in bench_quick.ps1); T02 rr1 chunk previously returned 302.
-Test Cloudflare/Discord reliability and QUIC avenue (aioquic/HTTP3) for uncapped 4K.
+QUIC/HTTP3 avenue: test YouTube QUIC with/without desync using aioquic (requires config without "YouTube QUIC drop").
+Decide final strategy (likely T09) and finalize build/bat service.
+Verify Acrylic/AcrylicUpstream/nginx after switching service.
 Blocked
 git not installed (used codeload ZIPs).
 UAC prompt requires user click; job-server already elevated and alive.
-TSPU state appears time/volume dependent; 6–8 rapid GGC attempts can cause SYN/TLS blackholes for minutes.
+TSPU state time/volume dependent; 6–8 rapid GGC attempts can cause SYN/TLS blackholes for minutes (hit during T06: rr1 4/4 timeouts, CF 22 s).
 Next Move
-Create test config appending --payload=all --lua-desync=rnd_fastack:debug to T02 YT chain and ensure Lua sees inbound packets (may need separate instance/profile; verify with --debug=1 logs).
-Run run_quick.ps1 -Tag <new> -UrlFile yt_url_rr1.txt -GgcHost rr1---sn-aj5go5-53.googlevideo.com -ChunkMB 10; compare GGC_OK and TLS times vs T02.
-If fastack fires, build adaptive cut detector + per-/24 group learning module (fast RST, long/short windows) and a Cloudflare/Discord-specialized chain.
-Test YouTube QUIC (aioquic) with/without desync; test foreign GGC throughput following 302.
-Finalize build/bat service, restore best strategy as zapret service, verify Acrylic/nginx, write report.
+Test QUIC: build a variant without --name="YouTube QUIC drop", use aioquic to fetch YouTube/rr2 over HTTP/3, compare vs TCP; revert drop if QUIC is fast, otherwise keep drop.
+Optionally restrict GGC pre IPs to observed GGC /24s if broad 188.234.128.0/17 causes side effects.
+Promote T09 config to final build defaults; create/start zapret service with C:\Users\ilya\Documents\zapret_DomRu_RnD\bin\winws2.exe and T09 args.
+Verify service RUNNING, Acrylic DNS (port 53), AcrylicUpstream (5300), nginx (443) all working; confirm Radmin exclusions.
+Write final report: TSPU findings, new Lua modules/mechanics, live measurement table vs stock Flowseal/Zephyron, files in final build.
 Relevant Files
-C:\Users\ilya\Documents\zapret_DomRu_RnD\lua\rnd_fastack.lua: new module awaiting test.
-C:\Users\ilya\Documents\zapret_DomRu_RnD\tests\T02_zephyron_current.args: working reference config.
-C:\Users\ilya\Documents\_zapret_rnd\gen_ablate.ps1: ablation config generator (A02–A13).
-C:\Users\ilya\Documents\_zapret_rnd\gen_matrix.ps1: Q00–Q13 generator.
-C:\Users\ilya\Documents\_zapret_rnd\bench\bench_quick.ps1: quick GGC/204/chunk/CF/Discord bench (-L added).
-C:\Users\ilya\Documents\_zapret_rnd\bench\bench.ps1: full bench.
-C:\Users\ilya\Documents\_zapret_rnd\bench\yt_url_rr1.txt / yt_url_rr2.txt: signed video URLs per GGC host.
-C:\Users\ilya\Documents\_zapret_rnd\admin\run_quick.ps1: params writer + job dispatch.
+C:\Users\ilya\Documents\zapret_DomRu_RnD\lua\rnd_fastack.lua: new module with timing instrumentation; tested working.
+C:\Users\ilya\Documents\zapret_DomRu_RnD\tests\T09_preip2.args: best config (T04 + GGC pre-profile for 188.234/17 + 173.194/16).
+C:\Users\ilya\Documents\zapret_DomRu_RnD\tests\T04_fastack_nodebug.args: fastack + wf-tcp-in, no pre-profile.
+C:\Users\ilya\Documents\zapret_DomRu_RnD\tests\T02_zephyron_current.args: reference config.
+C:\Users\ilya\Documents\_zapret_rnd\gen_t03.ps1: generator for fastack variants (-Dst, -NoDebug, -NoFastack).
+C:\Users\ilya\Documents\_zapret_rnd\gen_t08.ps1 / gen_t09.ps1: pre-IP profile generators.
+C:\Users\ilya\Documents\_zapret_rnd\admin\start_only.ps1 + admin\jobs_src\13_start_only.ps1: start config and leave winws2 running.
 C:\Users\ilya\Documents\_zapret_rnd\admin\jobs_src\11_run_quick.ps1: start/bench/kill runner.
-C:\Users\ilya\Documents\_zapret_rnd\admin\jobs_src\02_stop_zapret.ps1 / 03_start_zapret.ps1: service control.
-C:\Users\ilya\Documents\zapret_DomRu_RnD\logs\*.out.log|err.log: winws2/Lua errors.
-C:\Users\ilya\Documents\_zapret_rnd\Zephyron-zephyron\config\lua\video-window.lua: prior-art adaptive window/RST.
-C:\Users\ilya\Documents\_zapret_rnd\zapret2-master\nfq2\lua.c: API implementation.
+C:\Users\ilya\Documents\_zapret_rnd\bench\bench_quick.ps1: GGC/204/CF/Discord/chunk bench with -L.
+C:\Users\ilya\Documents\_zapret_rnd\bench\par_test.ps1: 4×20 MB parallel GGC throughput test.
+C:\Users\ilya\Documents\_zapret_rnd\bench\yt_url_fresh.txt: fresh 4K VP9 signed URL (rr2).
+C:\Users\ilya\Documents\zapret_DomRu_RnD\logs\T06_timing.debug.log: timing evidence (first inbound dt, fast ACK, ~1 s cut delays).
 C:\Users\ilya\Documents\_zapret_rnd\state\: rollback artifacts.
 Important Context
-Service zapret currently STOPPED (last test job leaves it stopped); original binary path C:\zapret\bin\winws2.exe with T02-equivalent args.
-Current public IP 5.166.232.246; gateway 192.168.0.106; Monkey driver RUNNING; WinDivert service absent.
-Naked/no-desync behavior: youtube.com/discord.com TCP connects, TLS stalls then RST at ~19.3 s; GGC TLS silently dropped; gateway.discord.gg SYN timeout; Cloudflare + google.com work (CF 25 MB @ ~23–27 MB/s).
-T02 measurements: GGC 7/8 (rr1 TLS 0.58–0.70 s, rr2 0.32–0.34 s); YouTube page TLS 0.13 s; Discord 0.135 s; CF 5 MB ~12 MB/s; rr2 20 MB chunk 4.0 MB/s.
-ALT14: GGC 2/3 (rr1 0.14–0.21 s, one timeout); rr2 chunk 4.2 MB/s; YouTube page 0.16 s.
-Empty engine T00 = naked failures; ablation A03 (no fake/window) = 0/8 including YouTube page blocked; A04 (no window) = 0/8; A02/A05/A08/A11/A12 = 0/8.
-T02 winning chain exact: --payload=all --in-range=-s1 --lua-desync=wssize_compensate --in-range=x --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello --lua-desync=fake:blob=zero4:tcp_ts=-600000:ip_id=zero:repeats=11 --lua-desync=multidisorder:pos=1,host+2,sld+2,sld+5,sniext+1,sniext+2,endhost-2:seqovl=1:ip_id=zero.
-Traceroute: hop2 176.214.183.252, hop3 109.195.232.18, hop4 62.115.145.221 (Telia); Google RTT ~45 ms, Discord/CF ~39 ms; no visible inline TSPU hop.
-wssize with scale=1 caps advertised window at 131 KB (≈2.9–13 MB/s depending RTT); window must stay ≤2 bytes initially to avoid the “first 3 bytes” ServerHello cut, forcing wscale≤1.
-Lua API notes: rawsend_dissect(dis, {ifout=...}); dis_reverse swaps IPs, ports and seq/ack; markers host,sld,endsld,midsld,sniext,endhost; timer_set(name,func,period,oneshot,data); track.lua_state per-connection.
-ipset-all.txt is empty (0 lines); list-google.txt covers googlevideo/youtube/ytimg/ggpht; list-general.txt covers Discord/Cloudflare.
-yt-dlp installed (python -m yt_dlp, 2026.11.23); 4K format used: itag 315 (webm VP9), signed URL in yt_url*.txt.
+Service zapret is STOPPED; winws2 PID 13092 running T09 directly (not service). Original binary path C:\zapret\bin\winws2.exe with T02-equivalent args.
+Current public IP 5.166.232.246; gateway 192.168.0.106; Monkey driver RUNNING.
+T09 live numbers above; single-flow TCP is capped ~4.2 MB/s by 131 KB window / ~31 ms RTT; enough for 4K (Big Buck Bunny 4K ≈17 Mbps) but not high headroom.
+T06 timing showed first inbound ServerHello delayed ~1 s (RTO cut) on uncached/hostname-unknown connections; cached/pre-profile connections ~0.28 s.
+T03 debug confirmed --debug=@file writes all packet dumps and destroys throughput (146 KB/s); never use in benchmark configs.
+--in-range default is x; inbound Lua needs explicit --in-range=-s4096 and --wf-tcp-in=443.
+ipcache lifetime 7200 s; ipset-all.txt empty; list-google.txt covers googlevideo/youtube/ytimg/ggpht; list-general.txt covers Discord/Cloudflare.
+yt-dlp 2026.11.23 installed; curl 8.22.0 Schannel (no HTTP/3); ffmpeg absent.
+Radmin/nginx/Acrylic must remain untouched; verify after final service switch.
