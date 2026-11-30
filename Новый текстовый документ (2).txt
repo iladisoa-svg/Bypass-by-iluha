@@ -1,67 +1,68 @@
-Ты — элитный R&D-специалист по сетевой безопасности, реверс-инжинирингу DPI и низкоуровневому программированию сетей под Windows (работаешь в OpenCode с полным доступом к терминалу, файловой системе, компиляторам/скриптам и интернету).
-
-Твоя миссия: НЕ переписывать чужие готовые конфиги, а **самостоятельно исследовать ТСПУ провайдера Дом.ру (Эр-Телеком, Ростов-на-Дону) на этом ПК, изучить исходники и Lua API ядра `zapret2` (`winws2.exe`) на уровне исходного кода и разработать СОБСТВЕННЫЕ новые методы обхода (новые Lua-модули, генераторы пакетов, адаптивные стратегии и алгоритмы десинхронизации)**, которые пробьют YouTube 4K (включая редкие зарубежные GGC без троттлинга), Discord (чат, голос, трансляции), Cloudflare (без заморозки 16 КБ) и игры без VPN.
-
-Не ограничивай себя стандартными рецептами — экспериментируй, проверяй гипотезы вживую на реальном трафике, ломай старые подходы и пиши свои Lua-скрипты с нуля.
-
-======================================================================
-ЕДИНСТВЕННЫЕ ОГРАНИЧЕНИЯ БЕЗОПАСНОСТИ НА ЭТОМ ПК
-======================================================================
-1. На ПК крутится SNI-прокси для Smart TV:
-   - `C:\Program Files (x86)\Acrylic DNS Proxy\` (`AcrylicDNSProxySvc`, порт 53)
-   - `C:\AcrylicUpstream\AcrylicConsole.exe` (задача `AcrylicUpstream`, порт 5300)
-   - `C:\Program Files (x86)\nginx-1.31.10` (`nginx.exe`, порт 443)
-   Их НЕ трогать, НЕ останавливать и НЕ менять.
-2. Не удаляй старую рабочую папку `C:\Users\ilya\Documents\zapret_Flowseal_WINWS2_Pack` (перед тестами сохрани, какая служба была запущена, чтобы можно было откатиться).
-3. Все эксперименты проводи в `C:\Users\ilya\Documents\_zapret_rnd`, а итоговую сборку со своими разработками положи в `C:\Users\ilya\Documents\zapret_DomRu_RnD`.
-4. В исключениях сохрани Radmin VPN: `radmin.com`, `radmin-vpn.com`, `famatech.com`, `radmin-club.com` и `26.0.0.0/8`, `185.104.45.0/24`, `195.211.101.0/24`.
-
-======================================================================
-ФАЗА 1. ИЗУЧЕНИЕ ДВИЖКА И АКТУАЛЬНЫХ РЕПОЗИТОРИЕВ
-======================================================================
-Выкачай исходники в `_zapret_rnd` и разбери их до уровня кода:
-1. **bol-van/zapret2** (https://github.com/bol-van/zapret2, релизы: https://github.com/bol-van/zapret2/releases, мануал: https://github.com/bol-van/zapret2/blob/master/docs/manual.md, `--ipcache-hostname`: https://github.com/bol-van/zapret2/discussions/210):
-   - Разбери весь Lua API `winws2`: диссекцию TCP/IP/TLS/QUIC, манипуляции TCP-опциями (`MSS`, `WScale`, `TS`, `SACK`), `rawsend_dissect`, `timer_set`, `ctrack` / `lua_state`, `instance_cutoff_shim`, `verdict`, `circular`, `ip_frag`, `syndata`, `seqovl`, `udplen`, `wssize`.
-2. **Flowseal/zapret-discord-youtube** (ветка `main` + релиз `2.0.0-rc2`: https://github.com/flowseal/zapret-discord-youtube, релизы: https://github.com/flowseal/zapret-discord-youtube/releases, обсуждение `#19253`: https://github.com/Flowseal/zapret-discord-youtube/discussions/19253):
-   - Изучи переход на `zapret2` (`#18202`), новые `blobs.lua`, `quic-upgrade.lua`, `--template`/`--import`, новые стратегии `ALT14`, `FAKE TLS AUTO ALT4`, `YouTube WS`, `YouTube WS2`, обновлённый `ipset-all.txt` (`#18572`) и `service.bat`.
-3. **NineUPFLOW/Zephyron** (https://github.com/NineUPFLOW/Zephyron, 1.8.4+):
-   - Разбери `zy-video-window.lua` (режимы `scale=1 + ramp`, `long=600`, `FIN/RST`), `custom_funcs.lua`, `zapret-multishake.lua`, `fakemultisplit.lua`, `fakemultidisorder.lua`, `zapret-16kb.lua`, `silent-drop-detector.lua`, `strategy-lock-manager.lua` и селективный `drop` зарубежного QUIC Google (`74.125.0.0/16,173.194.0.0/16,209.85.128.0/17,172.217.0.0/16`).
-
-======================================================================
-ФАЗА 2. ЖИВОЕ ИССЛЕДОВАНИЕ ТСПУ ДОМ.РУ
-======================================================================
-Не гадай — сними реальную картину блокировок с этого ПК (через PowerShell / `curl` / `winws2.exe --debug=1` / `tracert` / `blockcheck2` / анализ заголовков и таймингов):
-1. Определи точное расстояние в хопах до ТСПУ и серверов Google/Discord/Cloudflare.
-2. Выясни, какие именно эвристики срабатывают у ТСПУ Дом.ру:
-   - Порог длины и смещения SNI, реакция на `TLS record split`, `TCP segmentation`, `seqovl`, `ip_id=zero`, `tcp_ts=-600000` (напоминание: `tcp_ts_up` на `list-google.txt` здесь ломает TLS с ошибкой `curl 35`, а стоковый `wssize:wsize=1:scale=0` душит скорость до 5 КБ/с; для `SYN` обязателен `--wf-tcp-empty=1`).
-   - Как именно ТСПУ режет/шейпит `googlevideo.com` (срез первого пакета ответа `ServerHello` с TLS-заголовком? троттлинг окна? дроп по объёму? поведение QUIC на локальных GGC `ertelecom-voz1` vs зарубежных узлах).
-   - Поведение с Cloudflare после 16 КБ и с `cloudflare-ech.com` / Discord Voice.
-
-======================================================================
-ФАЗА 3. СОЗДАНИЕ СВОИХ МЕТОДОВ ОБХОДА (ПОЛНАЯ СВОБОДА R&D)
-======================================================================
-Спроектируй, напиши и отладь **собственные новые Lua-скрипты и стратегии** для `winws2.exe`. Идеи для проработки (можешь придумывать и любые свои):
-1. **Свой Lua-движок для YouTube 4K без удушения скорости:**
-   - Исследуй манипуляции в `SYN` и первых пакетах: кастомный `MSS` + адаптивный `WScale` (`scale=1`, `scale=2`, динамический `ramp`), побайтная/дробная нарезка `ServerHello` без потери скорости на основном потоке данных.
-   - Сделай умный детектор молчания/шейпинга/сброса в Lua (быстрый активный `RST` + мгновенное обучение по подсети/хосту и переключение метода обхода без подвисаний браузера).
-2. **Новые многоступенчатые стратегии десинхронизации:**
-   - Новые комбинации `fake` + `TLS record split` + `multisplit`/`multidisorder` с перекрытием `seqovl`, нестандартные `fake`-блобы, `syndata`, обфускация QUIC и адаптивные цепочки на базе `circular` с быстрым фоллбэком.
-   - Отдельный быстрый метод против заморозки Cloudflare 16 КБ с минимальным оверхедом.
-3. **Устранение узких мест сборки:**
-   - Собери единый чистый `bin/`, `lua/`, `lists/` и исправленный `service.bat` (корректная работа с `winws2.exe`, `Monkey64.sys`/`WinDivert64.sys` и многострочными параметрами).
-
-======================================================================
-ФАЗА 4. ЖЁСТКИЕ ТЕСТЫ СКОРОСТИ И ФИНАЛИЗАЦИЯ
-======================================================================
-1. Проверяй каждую придуманную стратегию вживую на реальном трафике (не ограничивайся `HTTP 200` — замеряй **реальную скорость скачивания в Мбит/с**, задержку и прохождение порога >16 КБ / >1 МБ):
-   - `https://www.youtube.com` и `https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg`
-   - `https://rr1---sn-aj5go5-53.googlevideo.com/generate_204` (серией запросов с паузами) + реальная проверка скорости загрузки видеочанков/крупных объектов
-   - `https://discord.com` и `https://gateway.discord.gg`
-   - `https://cloudflare.com` (с проверкой отсутствия заморозки после 16 КБ)
-2. Все ошибки Lua или `curl 35`/`28` дебажь через `winws2.exe --debug=1`, дорабатывай свои Lua-скрипты и повторяй замеры, пока не получишь максимально быстрый и стабильный результат.
-3. Оставь лучшую разработанную тобой стратегию **запущенной и активной** прямо сейчас (убедись, что `Acrylic`, `AcrylicUpstream` и `nginx` для телика работают).
-4. В финальном отчёте подробно расскажи:
-   - Что ты выяснил про ТСПУ Дом.ру в ходе разведки.
-   - Какие **новые Lua-модули и методы обхода** ты изобрёл, и в чём их механика.
-   - Таблицу живых замеров (штатные Flowseal/Zephyron vs твои новые разработки).
-   - Какие файлы и батники лежат в `C:\Users\ilya\Documents\zapret_DomRu_RnD`.
+Objective
+Independently research Dom.ru (ER-Telecom, Rostov-on-Don) TSPU DPI on this PC and develop original zapret2 (winws2.exe) Lua modules/strategies that bypass throttling for YouTube 4K (including foreign GGC), Discord (chat/voice/streams), Cloudflare (no 16 KB freeze) and games without VPN, then leave the best strategy running.
+Requirements
+Do NOT touch/stop/change: C:\Program Files (x86)\Acrylic DNS Proxy\ (AcrylicDNSProxySvc, port 53), C:\AcrylicUpstream\AcrylicConsole.exe (task AcrylicUpstream, port 5300), C:\Program Files (x86)\nginx-1.31.10 (nginx.exe, port 443).
+Do NOT delete C:\Users\ilya\Documents\zapret_Flowseal_WINWS2_Pack; record prior running service for rollback.
+Conduct experiments in C:\Users\ilya\Documents\_zapret_rnd; final build in C:\Users\ilya\Documents\zapret_DomRu_RnD.
+Preserve Radmin VPN exclusions: radmin.com, radmin-vpn.com, famatech.com, radmin-club.com, 26.0.0.0/8, 185.104.45.0/24, 195.211.101.0/24.
+Final report must cover: TSPU findings, new Lua modules/mechanics, live measurement table (stock Flowseal/Zephyron vs new), files in final build.
+Best strategy must remain actively running; Acrylic/AcrylicUpstream/nginx must be confirmed working.
+Decisions
+Use one-time UAC-elevated background job-server (agent runs as Medium integrity, UAC enabled) to control service/winws2.
+Build own test harness in _zapret_rnd: strategy .args files → admin job stops zapret service, starts winws2.exe from final build, runs benchmark, kills it.
+A/B benchmark baseline: current service config (T02_zephyron_current), Flowseal ALT14 (T01), empty engine (T00), then ablation matrix and custom Lua.
+Served from local GGC rr2---sn-xguxaxjvh-8v1s.googlevideo.com → 188.234.138.173 (Dom.ru/ER-Telecom), foreign rr1---sn-aj5go5-53.googlevideo.com → 173.194.151.65.
+curl reports conn=0.000 on TLS-stage timeouts (misleading); Python sockets confirm TCP connects. Use --ssl-no-revoke to avoid false Schannel (35) CRYPT_E_REVOCATION_OFFLINE.
+Next method: custom rnd_fastack.lua to eliminate delayed-ACK latency after the 1–2 byte ServerHello segment (module just written, untested).
+Work State
+Completed
+Rollback snapshot: _zapret_rnd\state\C_zapret_BEFORE.zip, service sc qc output, hosts backup, file list.
+Downloaded/unpacked sources: zapret2-master (v1.0.7, lua_compat_ver 6), zapret-discord-youtube-main, Zephyron-zephyron (branch zephyron, not main).
+Studied Lua API (nfq2/lua.c function table, manual sections, markers, wssize, fake, multidisorder, fakedsplit, dis_reverse, find_tcp_option), blobs.lua, Zephyron video-window.lua.
+Built final skeleton zapret_DomRu_RnD (bin/lua/lists/logs/tests) from C:\zapret; added Radmin exclusions to user lists.
+Elevation + job-server working (admin\launch_elevated.ps1, jobserver.ps1, invoke_admin.ps1, run_test.ps1, run_quick.ps1).
+Baselines measured (see Important Context).
+Ablation found critical combo: wssize_compensate + wssize:wsize=1:scale=1 + fake:blob=zero4:tcp_ts=-600000:ip_id=zero:repeats=11 + multidisorder:pos=1,host+2,sld+2,sld+5,sniext+1,sniext+2,endhost-2:seqovl=1 = T02, 7/8 GGC success; removing window, reducing repeats to 1, or simplifying positions → 0/8.
+Wrote rnd_fastack.lua (Sends immediate full-window ACK on first inbound payload after ClientHello).
+Active
+Integrate/test rnd_fastack.lua into T02 chain to cut rr1 handshake from ~0.6 s toward ~0.25 s while keeping 7–8/8 reliability.
+Measure foreign rr1 video chunk throughput with redirect-following (curl -L now enabled in bench_quick.ps1); T02 rr1 chunk previously returned 302.
+Test Cloudflare/Discord reliability and QUIC avenue (aioquic/HTTP3) for uncapped 4K.
+Blocked
+git not installed (used codeload ZIPs).
+UAC prompt requires user click; job-server already elevated and alive.
+TSPU state appears time/volume dependent; 6–8 rapid GGC attempts can cause SYN/TLS blackholes for minutes.
+Next Move
+Create test config appending --payload=all --lua-desync=rnd_fastack:debug to T02 YT chain and ensure Lua sees inbound packets (may need separate instance/profile; verify with --debug=1 logs).
+Run run_quick.ps1 -Tag <new> -UrlFile yt_url_rr1.txt -GgcHost rr1---sn-aj5go5-53.googlevideo.com -ChunkMB 10; compare GGC_OK and TLS times vs T02.
+If fastack fires, build adaptive cut detector + per-/24 group learning module (fast RST, long/short windows) and a Cloudflare/Discord-specialized chain.
+Test YouTube QUIC (aioquic) with/without desync; test foreign GGC throughput following 302.
+Finalize build/bat service, restore best strategy as zapret service, verify Acrylic/nginx, write report.
+Relevant Files
+C:\Users\ilya\Documents\zapret_DomRu_RnD\lua\rnd_fastack.lua: new module awaiting test.
+C:\Users\ilya\Documents\zapret_DomRu_RnD\tests\T02_zephyron_current.args: working reference config.
+C:\Users\ilya\Documents\_zapret_rnd\gen_ablate.ps1: ablation config generator (A02–A13).
+C:\Users\ilya\Documents\_zapret_rnd\gen_matrix.ps1: Q00–Q13 generator.
+C:\Users\ilya\Documents\_zapret_rnd\bench\bench_quick.ps1: quick GGC/204/chunk/CF/Discord bench (-L added).
+C:\Users\ilya\Documents\_zapret_rnd\bench\bench.ps1: full bench.
+C:\Users\ilya\Documents\_zapret_rnd\bench\yt_url_rr1.txt / yt_url_rr2.txt: signed video URLs per GGC host.
+C:\Users\ilya\Documents\_zapret_rnd\admin\run_quick.ps1: params writer + job dispatch.
+C:\Users\ilya\Documents\_zapret_rnd\admin\jobs_src\11_run_quick.ps1: start/bench/kill runner.
+C:\Users\ilya\Documents\_zapret_rnd\admin\jobs_src\02_stop_zapret.ps1 / 03_start_zapret.ps1: service control.
+C:\Users\ilya\Documents\zapret_DomRu_RnD\logs\*.out.log|err.log: winws2/Lua errors.
+C:\Users\ilya\Documents\_zapret_rnd\Zephyron-zephyron\config\lua\video-window.lua: prior-art adaptive window/RST.
+C:\Users\ilya\Documents\_zapret_rnd\zapret2-master\nfq2\lua.c: API implementation.
+C:\Users\ilya\Documents\_zapret_rnd\state\: rollback artifacts.
+Important Context
+Service zapret currently STOPPED (last test job leaves it stopped); original binary path C:\zapret\bin\winws2.exe with T02-equivalent args.
+Current public IP 5.166.232.246; gateway 192.168.0.106; Monkey driver RUNNING; WinDivert service absent.
+Naked/no-desync behavior: youtube.com/discord.com TCP connects, TLS stalls then RST at ~19.3 s; GGC TLS silently dropped; gateway.discord.gg SYN timeout; Cloudflare + google.com work (CF 25 MB @ ~23–27 MB/s).
+T02 measurements: GGC 7/8 (rr1 TLS 0.58–0.70 s, rr2 0.32–0.34 s); YouTube page TLS 0.13 s; Discord 0.135 s; CF 5 MB ~12 MB/s; rr2 20 MB chunk 4.0 MB/s.
+ALT14: GGC 2/3 (rr1 0.14–0.21 s, one timeout); rr2 chunk 4.2 MB/s; YouTube page 0.16 s.
+Empty engine T00 = naked failures; ablation A03 (no fake/window) = 0/8 including YouTube page blocked; A04 (no window) = 0/8; A02/A05/A08/A11/A12 = 0/8.
+T02 winning chain exact: --payload=all --in-range=-s1 --lua-desync=wssize_compensate --in-range=x --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello --lua-desync=fake:blob=zero4:tcp_ts=-600000:ip_id=zero:repeats=11 --lua-desync=multidisorder:pos=1,host+2,sld+2,sld+5,sniext+1,sniext+2,endhost-2:seqovl=1:ip_id=zero.
+Traceroute: hop2 176.214.183.252, hop3 109.195.232.18, hop4 62.115.145.221 (Telia); Google RTT ~45 ms, Discord/CF ~39 ms; no visible inline TSPU hop.
+wssize with scale=1 caps advertised window at 131 KB (≈2.9–13 MB/s depending RTT); window must stay ≤2 bytes initially to avoid the “first 3 bytes” ServerHello cut, forcing wscale≤1.
+Lua API notes: rawsend_dissect(dis, {ifout=...}); dis_reverse swaps IPs, ports and seq/ack; markers host,sld,endsld,midsld,sniext,endhost; timer_set(name,func,period,oneshot,data); track.lua_state per-connection.
+ipset-all.txt is empty (0 lines); list-google.txt covers googlevideo/youtube/ytimg/ggpht; list-general.txt covers Discord/Cloudflare.
+yt-dlp installed (python -m yt_dlp, 2026.11.23); 4K format used: itag 315 (webm VP9), signed URL in yt_url*.txt.
