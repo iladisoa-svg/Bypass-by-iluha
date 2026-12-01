@@ -1,88 +1,78 @@
-Лимит сбросился, продолжаем с места остановки.
-
-ВАЖНЫЙ КОНТЕКСТ ПЕРЕД СТАРТОМ:
-Пока тебя не было, временная папка `C:\Users\ilya\Documents\_zapret_rnd` была очищена (в ней остался только бэкап `state\C_zapret_BEFORE.zip` и `zephyron_repo.json`), а в `C:\Users\ilya\Documents\zapret_DomRu_RnD` уже лежат твои `REPORT.md`, `bin\`, `lua\rnd_fastack.lua`, `lua\wssize-compensate.lua`, `lists\` и `tests\T10_final.args`. Если для проверки или доработки понадобятся исходники `zapret2`, `Flowseal` или `Zephyron` — скачай их заново (не ищи старые архивы в `_zapret_rnd`).
-
-СИТУАЦИЯ И ПРОБЛЕМА:
-Когда ты запускал `winws2.exe` напрямую в тестах (`T09` / `T10`), всё работало ИДЕАЛЬНО — YouTube 4K грузился за секунды (9.5–13.6 МБ/с), Discord и Cloudflare летали. Но при работе через службу Windows (и после кривого `service.bat` / обрезанных батников) реальная скорость в браузере упала до уровня обычной сборки Flowseal+Zephyron.
-
-Твоя задача: разобраться, почему служба работала хуже тестов, доработать алгоритмы/Lua при необходимости и довести `C:\Users\ilya\Documents\zapret_DomRu_RnD` до уровня полноценного, отполированного коробочного продукта (как у Flowseal, но с твоими R&D-движками под Дом.ру).
-
-======================================================================
-1. ГРАНИЦЫ БЕЗОПАСНОСТИ (НЕ ТРОГАТЬ!)
-======================================================================
-1. На ПК работает SNI-прокси связка для LG webOS Smart TV:
-   - `C:\Program Files (x86)\Acrylic DNS Proxy\` (`AcrylicDNSProxySvc`, порт 53)
-   - `C:\AcrylicUpstream\AcrylicConsole.exe` (задача `AcrylicUpstream`, порт 5300)
-   - `C:\Program Files (x86)\nginx-1.31.10` (`nginx.exe`, порт 443)
-   Их НЕ удалять, НЕ менять и НЕ оставлять остановленными.
-2. Не удаляй `C:\Users\ilya\Documents\zapret_Flowseal_WINWS2_Pack` и `C:\Users\ilya\Documents\_zapret_rnd\state\`.
-3. Сохрани исключения Radmin VPN в `lists\list-exclude-user.txt` (`radmin.com`, `radmin-vpn.com`, `famatech.com`, `radmin-club.com`) и `lists\ipset-exclude-user.txt` (`26.0.0.0/8`, `185.104.45.0/24`, `195.211.101.0/24`).
-
-======================================================================
-2. ИСТОЧНИКИ И ТЕМЫ GITHUB (ДОКАЧАТЬ ПРИ НЕОБХОДИМОСТИ И УЧЕСТЬ)
-======================================================================
-1. **bol-van/zapret2** (https://github.com/bol-van/zapret2, релизы: https://github.com/bol-van/zapret2/releases, мануал: https://github.com/bol-van/zapret2/blob/master/docs/manual.md, `--ipcache-hostname`: https://github.com/bol-van/zapret2/discussions/210).
-2. **Flowseal/zapret-discord-youtube** (ветка `main` и пререлиз `2.0.0-rc2`: https://github.com/flowseal/zapret-discord-youtube, релизы: https://github.com/flowseal/zapret-discord-youtube/releases, обсуждение `#19253`: https://github.com/Flowseal/zapret-discord-youtube/discussions/19253):
-   - Переход на `zapret2` (`#18202`), новые `lua/blobs.lua`, `lua/quic-upgrade.lua`, шаблоны `--template`/`--import`.
-   - Новые стратегии `ALT14`, `FAKE TLS AUTO ALT4`, `YouTube WS`, `YouTube WS2` (улучшенный `wssize` вместо стокового `1:1`), обновлённые `ipset-all.txt` (`#18572`), `service.bat` (`#19254`, `#19268`) и `utils/test zapret.ps1` (`#19239`, `#18889`).
-3. **NineUPFLOW/Zephyron** (https://github.com/NineUPFLOW/Zephyron, 1.8.4+):
-   - `zy-video-window.lua` (режим `scale=1` + `ramp` для 4K, `long=600`, фикс `FIN/RST`), селективный дроп QUIC только для зарубежных сетей Google, `circular`, фикс 16 КБ Cloudflare.
-
-======================================================================
-3. ДИАГНОСТИКА: ПОЧЕМУ СЛУЖБА РАБОТАЛА ХУЖЕ, ЧЕМ РУЧНОЙ ТЕСТ `winws2.exe`
-======================================================================
-1. Проверь текущий `PathName` службы `zapret` (`Get-CimInstance Win32_Service -Filter "Name='zapret'"`) и `CommandLine` процесса `winws2.exe` (`Get-CimInstance Win32_Process -Filter "Name='winws2.exe'"`), сравни с твоим эталонным `tests\T10_final.args`.
-2. Проверь причины просадки скорости в реальном браузере:
-   - Загружаются ли в режиме службы (из `System32`) все Lua-скрипты и `.bin`-блобы (`blobs.lua`)?
-   - Нет ли где-нибудь остаточного `:debug`?
-   - Посмотри через `Get-NetTCPConnection` / лог при открытии 4K-видео в Chrome, к **каким именно IP-адресам и подсетям `googlevideo.com`** реально подключается браузер. Не пролетают ли подсети вроде `142.250.*`, `74.125.*`, `209.85.*`, `172.217.*`, `216.58.*` мимо твоего `GGC pre` (где в `T10` стояли только `188.234/17` и `173.194/16`)?
-   - Попробуй сделать `rnd_fastack.lua` и управление окном ещё умнее (например, расширенный `GGC pre` на все диапазоны Google + автоопределение GGC без падения скорости на обычных сайтах, или динамическое расширение окна после прохождения первых байт `ServerHello`, чтобы один поток шёл быстрее 4.2 МБ/с).
-3. Следи за длиной `ImagePath` службы: она должна укладываться в лимит Windows SCM (до ~3950 символов, чтобы `sc qc zapret` работал без ошибки `1734`).
-
-======================================================================
-4. ИДЕАЛЬНЫЕ БАТНИКИ В КОРНЕ `C:\Users\ilya\Documents\zapret_DomRu_RnD`
-======================================================================
-Приведи все `.bat`-файлы в корне к единому, безупречному формату Flowseal, чтобы каждый работал И при запуске двойным кликом, И при установке службой через `service.bat`:
-- В каждом батнике:
-  * `@echo off` + `chcp 65001 > nul`
-  * Авто-запрос прав администратора (если запущен без админки)
-  * `cd /d "%~dp0"`
-  * `call service.bat status_zapret`
-  * `call service.bat load_game_filter`
-  * `call service.bat load_user_lists`
-  * `set "BIN=%~dp0bin\"`, `set "LISTS=%~dp0lists\"`, `set "LUA=%~dp0lua\"`
-  * `cd /d "%BIN%"`
-  * Многострочный `start "zapret: %~n0" /min "%BIN%winws2.exe" ... ^` строго с `%BIN%`, `%LISTS%`, `%LUA%` (никаких `..\lua\`).
-- Набор стратегий (с понятными именами `general (...).bat`):
-  1. `general (DOMRU-1 T10 ULTRA).bat` — главный победитель (`GGC pre` + `rnd_fastack.lua` + `wssize:scale=1` + `QUIC drop` + Discord/CF).
-  2. `general (DOMRU-2 T08 WIDE-GGC).bat` — расширенный `GGC pre` на все зарубежные подсети Google (`188.234.128.0/17,173.194.0.0/16,74.125.0.0/16,142.250.0.0/15,172.217.0.0/16,209.85.128.0/17,216.58.192.0/19`) + `QUIC drop`.
-  3. `general (DOMRU-3 4K-ADAPTIVE).bat` — доработанная/улучшенная тобой Lua-стратегия для максимальной скорости 4K в браузере.
-  4. `general (DOMRU-4 HOSTNAME-ONLY).bat` — `rnd_fastack` только по домену `googlevideo.com` (без IP-предпрофиля).
-  5. `general (DOMRU-5 ZEPHYRON-CLASSIC).bat` — классический `T02` (без `--wf-tcp-in=443`).
-  6. `general (DOMRU-6 FLOWSEAL-ALT14).bat` — запасной `Flowseal 2.0 ALT14`.
-
-======================================================================
-5. ПРОРАБОТАННЫЙ `service.bat` И ПРОВЕРКА СТРАТЕГИЙ (КАК В FLOWSEAL, НО ЗАТОЧЕННЫЙ ПОД ДОМ.РУ)
-======================================================================
-Создай/доработай полноценный `service.bat` и `utils\test zapret.ps1` + `utils\targets.txt`:
-1. Пункты `service.bat`:
-   - `1. Install Service` — сканирует `general*.bat`, парсит аргументы `winws2.exe` через PowerShell (устойчиво к `^`, кавычкам, `%BIN%`, `%LISTS%`, `%LUA%`, `%GameFilterTCP%`, `%GameFilterUDP%`), удаляет старую службу, ставит `zapret` (Automatic), записывает активную стратегию в реестр, запускает службу и **через 2 секунды проверяет, что `winws2.exe` реально работает и не вылетел**.
-   - `2. Remove Services` — останавливает и удаляет `zapret`, убивает `winws2.exe`, чистит драйверы `WinDivert`, `WinDivert14`, `Monkey`.
-   - `3. Check Status` — показывает статус службы `zapret`, активную стратегию, статус `winws2.exe`, активный драйвер, а также состояние `AcrylicDNSProxySvc` (53), `AcrylicConsole` (5300) и `nginx` (443).
-   - `4. Game Filter` — переключение режима игр (`utils\game_filter.enabled`).
-   - `5. IPSet Filter` — переключение `none / loaded / any` (без багов `cmd`).
-   - `6. Run Diagnostics` — проверка `tcp timestamps=enabled`, конфликтующих программ, исключений Radmin VPN, состояния `Acrylic`/`nginx`.
-   - `7. Run Tests` — запуск проработанного тестера стратегий `utils\test zapret.ps1`.
-2. Что должен проверять `utils\test zapret.ps1`:
-   - Прогон всех `general*.bat` (или одной выбранной) с автоматическим перезапуском `winws2.exe` и чисткой после теста.
-   - Проверка `YouTube` (страница + `i.ytimg.com`), `GGC /generate_204` (серия с подсчётом % успеха и медианы TLS), **реальной скорости скачивания видеочанка/крупного объекта в МБ/с**, `Discord` (`discord.com`, `gateway`, `cdn`, `discord.media`), `Cloudflare 5 МБ` (отсутствие заморозки 16 КБ) и `QUIC drop`.
-   - Вывод аккуратной таблицы и сохранение отчёта в `utils\test_results\`.
-
-======================================================================
-6. ЖИВАЯ ПРОВЕРКА В БОЕВОМ РЕЖИМЕ СЛУЖБЫ И ОТЧЁТ
-======================================================================
-1. Установи лучшую стратегию **именно через свой `service.bat`** (проверив его на деле!).
-2. Проведи замер **прямо на запущенной службе `zapret`** (и убедись, что ручной запуск `.bat` двойным кликом при остановленной службе тоже работает).
-3. Подтверди, что `zapret` = `RUNNING`, `sc qc zapret` не падает, `Acrylic` (53), `AcrylicConsole` (5300) и `nginx` (443) работают без сбоев.
-4. Очисти временные загрузки в `_zapret_rnd` (кроме `state\` с бэкапом) и выведи финальный отчёт: причину просадки в службе vs тестах, таблицу из `Run Tests` по всем `general*.bat` и итоговую шпаргалку по файлам.
+Objective
+Independently research Dom.ru (ER-Telecom, Rostov-on-Don) TSPU DPI on this PC and deliver a polished, Flowseal-class zapret2 (winws2.exe) product with original Lua engines that bypasses throttling for YouTube 4K (incl. foreign GGC), Discord, Cloudflare (no 16 KB freeze) and games without VPN.
+New immediate goal: find why the Windows service was slower than direct winws2.exe runs, fix/improve the Lua/window logic, build ideal .bat strategies + full service.bat + strategy tester, test every strategy, install the winner via service.bat, verify live, clean temp, and report.
+Requirements
+NEVER delete/alter/stop: C:\Program Files (x86)\Acrylic DNS Proxy\ (AcrylicDNSProxySvc, 53), C:\AcrylicUpstream\AcrylicConsole.exe (task AcrylicUpstream, 5300), C:\Program Files (x86)\nginx-1.31.10 (nginx.exe, 443). They must remain working.
+Do NOT delete C:\Users\ilya\Documents\zapret_Flowseal_WINWS2_Pack or C:\Users\ilya\Documents\_zapret_rnd\state\.
+Preserve Radmin VPN exclusions in lists\list-exclude-user.txt (radmin.com, radmin-vpn.com, famatech.com, radmin-club.com) and lists\ipset-exclude-user.txt (26.0.0.0/8, 185.104.45.0/24, 195.211.101.0/24).
+All root .bat files must be uniform Flowseal style: @echo off, chcp 65001 > nul, auto-admin elevation, cd /d "%~dp0", calls to service.bat status_zapret, load_game_filter, load_user_lists, set "BIN=%~dp0bin\", set "LISTS=%~dp0lists\", set "LUA=%~dp0lua\", cd /d "%BIN%", multiline start "zapret: %~n0" /min "%BIN%winws2.exe" ... using %BIN%/%LISTS%/%LUA% (no ..\lua\).
+Required strategies: general (DOMRU-1 T10 ULTRA).bat, general (DOMRU-2 T08 WIDE-GGC).bat (GGC pre on 188.234.128.0/17,173.194.0.0/16,74.125.0.0/16,142.250.0.0/15,172.217.0.0/16,209.85.128.0/17,216.58.192.0/19 + QUIC drop), general (DOMRU-3 4K-ADAPTIVE).bat, general (DOMRU-4 HOSTNAME-ONLY).bat (rnd_fastack only via googlevideo.com), general (DOMRU-5 ZEPHYRON-CLASSIC).bat (T02, no --wf-tcp-in=443), general (DOMRU-6 FLOWSEAL-ALT14).bat.
+service.bat must provide: 1 Install (scan general*.bat, robust arg parsing incl. ^, quotes, %BIN%, %LISTS%, %LUA%, %GameFilterTCP%, %GameFilterUDP%; remove old; install zapret Automatic; store active strategy in registry; start; verify winws2 alive after 2 s), 2 Remove Services (stop/delete zapret, kill winws2, clean WinDivert, WinDivert14, Monkey), 3 Check Status (zapret, active strategy, winws2, driver, Acrylic 53/5300, nginx 443), 4 Game Filter, 5 IPSet Filter none/loaded/any, 6 Run Diagnostics (TCP timestamps, conflicting apps, Radmin exclusions, Acrylic/nginx), 7 Run Tests.
+utils\test zapret.ps1 + utils\targets.txt: run all/one general*.bat, auto restart/cleanup, test YouTube page + i.ytimg.com, GGC /generate_204 series (% success + median TLS), real video-chunk MB/s, Discord (discord.com, gateway, cdn, discord.media), Cloudflare 5 MB (no 16 KB freeze), QUIC drop; print table and save reports in utils\test_results\.
+ImagePath must stay below Windows SCM limit (~3950 chars) so sc qc zapret works without error 1734.
+Final: install best strategy via the new service.bat, measure on the running service, verify double-click .bat also works with service stopped, confirm zapret RUNNING + Acrylic/AcrylicConsole/nginx working, clean _zapret_rnd except state\, and produce final report (cause of service-vs-tests regression, Run Tests table for all general*.bat, file cheat sheet).
+Decisions
+Prior architecture retained: rnd_fastack.lua (instant full-window ACK on first ServerHello byte), GGC pre IP profile, wssize_compensate + wssize:wsize=1:scale=1, fake zero4 + multidisorder, QUIC drop extended to GGC ranges.
+QUIC verdict: GGC HTTP/3 works but is shaped to ~1 MB/s; keep/extend QUIC drop to force TCP. www.youtube.com QUIC already times out.
+For service installs: SCM sc config mangles long quoted args; write ImagePath directly to HKLM\SYSTEM\CurrentControlSet\Services\zapret and set Start=2. Trim inert GameFilter stanzas (port 12 sentinel) to keep ImagePath ~3821 chars.
+Service installer adds failure actions restart/5000 ×3.
+Root bats use absolute %BIN%/%LISTS%/%LUA% for direct runs; service.bat must convert those absolute paths to ..\ and add --chdir before writing the service ImagePath, so sc qc stays valid.
+Flowseal 2.0/main service.bat (38 KB) is the reference base; root’s 21 KB version is old “кривой”.
+_zapret_rnd was cleaned; sources re-downloaded to _zapret_rnd\src (do not rely on old archives).
+Work State
+Completed
+Prior R&D: built rnd_fastack.lua, GGC pre-profile, T09/T10 configs; baselines/ablations; live measurements; final build docs; service installation and infra verification (pre-cleanup state).
+New diagnosis: current zapret service points to C:\Users\ilya\Documents\zapret_DomRu_RnD_FIXED_v2\zapret_DomRu_RnD\bin\winws2.exe with absolute paths, no --chdir, ImagePath length 4863 → sc qc zapret fails 1734; service still RUNNING (PID 6288).
+FIXED_v2 files are hash-identical to root build (rnd_fastack.lua, wssize-compensate.lua, blobs.lua, lists, winws2.exe), so config content is not the regression.
+Service live throughput measured identical to manual T10: fresh rr2 URL 10 MB chunk 9.48 MB/s, TLS 0.281 s; YouTube page 0.715 s; Cloudflare 50 MB 30.3 MB/s. Therefore winws2/service is not intrinsically slow for curl.
+Chrome is running with --disable-quic; no WinHTTP/proxy; no global IPv6; DNS: YouTube page → 142.251.x, rr2---sn-xguxaxjvh-8v1s.googlevideo.com → 188.234.138.173.
+Restored nginx: started C:\Program Files (x86)\nginx-1.31.10\nginx.exe (PIDs 18264/19476), 443 listening, example.com chain → 200 (TLS 0.121, total 0.171). Acrylic (53) and AcrylicConsole (5300) running.
+Downloaded sources: _zapret_rnd\src\zapret2-master, zapret-discord-youtube-main, zapret-discord-youtube-2.0.0-rc2, Zephyron-zephyron; inspected Flowseal 2.0 service.bat (uses set "args=--chdir", robust parsing, sc create) and main utils\test zapret.ps1/targets.txt.
+Existing root docs/files present: REPORT.md, FINAL_REPORT.md, R&D_SUMMARY.md, README.md, old service.bat (21134), 001_T10_DOMRU_FINAL.bat, 002_T09_PREIP_FASTACK.bat, 003_T01_FLOWSEAL_ALT14.bat, tests\T10_final.args, bench\.
+Active
+Diagnose actual browser/YouTube slowdown path (service vs manual): inspect Chrome’s real googlevideo connections, QUIC/TCP behavior, whether video IPs fall outside GGC pre, and whether nginx/TV path or TSPU state is involved.
+Design general (DOMRU-3 4K-ADAPTIVE) improvement: current wssize:scale=1 caps window to ~131 KB (≈4.2–9.5 MB/s depending on RTT); evaluate alternatives to raise single-flow throughput while still splitting ServerHello.
+Build the 6 uniform general*.bat files, polished service.bat, utils\test zapret.ps1, utils\targets.txt.
+Blocked
+Elevation required for service install/start, driver cleanup, and strategy tests. Current shell is Medium integrity; sudo.exe is disabled; previous elevated job server was removed with _zapret_rnd cleanup. Need to launch an elevated helper (Start-Process -Verb RunAs) and user must accept one UAC prompt.
+nginx is now running but was found stopped (likely from prior service cleanup/manual action); ensure new service.bat never kills nginx/Acrylic.
+Next Move
+Re-establish an elevated job server (queue/done folder) via one UAC prompt; verify admin=True in its alive marker.
+Observe real Chrome YouTube 4K traffic (CDP or browser tool): list googlevideo IPs, transfer sizes/durations, QUIC vs TCP, and confirm whether GGC pre/hostname profiles match.
+Create the 6 general (DOMRU-*.bat) strategies and polished service.bat based on Flowseal 2.0, adding absolute→..\ + --chdir ImagePath transformation and 2 s post-start verification.
+Build utils\test zapret.ps1 + targets.txt with all required checks and result tables.
+Optionally improve rnd_fastack.lua/window handling for >4.2 MB/s single flow; validate T10 vs T08-wide vs adaptive.
+Run tester across all strategies, install winner through service.bat, re-measure live, verify manual bat + sc qc + Acrylic/nginx, clean _zapret_rnd except state\, write final report.
+Relevant Files
+C:\Users\ilya\Documents\zapret_DomRu_RnD\tests\T10_final.args: current winning config (3821 chars when --chdir + relative paths).
+C:\Users\ilya\Documents\zapret_DomRu_RnD\lua\rnd_fastack.lua: new fast-ACK module; needs 4K/window improvement consideration.
+C:\Users\ilya\Documents\zapret_DomRu_RnD\lua\wssize-compensate.lua: window compensation used by GGC pre.
+C:\Users\ilya\Documents\zapret_DomRu_RnD\service.bat: old 21 KB installer to replace with polished Flowseal-style version.
+C:\Users\ilya\Documents\zapret_DomRu_RnD\REPORT.md / FINAL_REPORT.md / R&D_SUMMARY.md: prior findings; FINAL_REPORT is stale (claims PID 22524 / ImagePath 3821).
+C:\Users\ilya\Documents\zapret_DomRu_RnD\lists\list-exclude-user.txt, lists\ipset-exclude-user.txt: Radmin exclusions to preserve.
+C:\Users\ilya\Documents\zapret_DomRu_RnD\bench\: bench_quick.ps1, par_test.ps1, h3get.py, stun_test.py, result logs.
+C:\Users\ilya\Documents\_zapret_rnd\src\zapret-discord-youtube-main\service.bat: 38 KB reference installer/manager.
+C:\Users\ilya\Documents\_zapret_rnd\src\zapret-discord-youtube-main\utils\test zapret.ps1, utils\targets.txt: reference tester.
+C:\Users\ilya\Documents\_zapret_rnd\state\C_zapret_BEFORE.zip: rollback snapshot; must keep.
+C:\Users\ilya\Documents\zapret_DomRu_RnD_FIXED_v2\zapret_DomRu_RnD\: current service target (absolute-path copy).
+HKLM\SYSTEM\CurrentControlSet\Services\zapret: ImagePath 4863, Start=2; must be rewritten short.
+C:\Program Files (x86)\nginx-1.31.10\nginx.exe: 443 SNI router; restarted, do not modify config.
+C:\AcrylicUpstream\AcrylicConsole.exe + C:\Program Files (x86)\Acrylic DNS Proxy\: 5300/53 infra; do not touch.
+C:\Users\ilya\Documents\_zapret_rnd\zephyron_repo.json: Zephyron repo metadata (source now in src\Zephyron-zephyron).
+Important Context
+Fresh URL test host rr2---sn-xguxaxjvh-8v1s.googlevideo.com → 188.234.138.173; 10 MB chunk 9.48 MB/s, TLS 0.281 s on current service.
+GGC pre currently covers only 188.234.128.0/17,173.194.0.0/16; many Chrome connections go to 142.251.x, 172.217.x, 64.233.x, 108.177.x (page/API), while video usually lands on 188.234.x.
+wssize:wsize=1:scale=1 makes the window scale 1 → max window ~131070 B, explaining 4.2–9.5 MB/s single-flow caps; 4K VP9 needs ~2.1 MB/s.
+TSPU first-answer cut: debug T06 showed first inbound delay 13.7–1788.9 ms (median 615 ms); GGC pre + rnd_fastack reduce full TLS to 0.28–0.30 s.
+TSPU blackholes after 6–8 rapid GGC handshakes for minutes; space out tests.
+--debug=@file collapses throughput (~146 KB/s); never use in benchmark/service configs.
+rnd_fastack requires --wf-tcp-in=443 and --in-range=-s4096; --in-range defaults to x.
+QUIC results: GGC HTTP/3 handshake 47 ms, 1 MB 2.92 MB/s burst, 10 MB 1.03 MB/s; after drop GGC QUIC times out.
+Prior live T10: GGC 8/8, TLS 0.277–0.301; page 0.516 s; Discord 0.259 s; CF 5 MB 12.3 MB/s, 50 MB 25–36 MB/s; 100 MB single 4.18 MB/s; 4×20 MB aggregate 13.6 MB/s.
+Prior stock: Flowseal ALT14 0/6 GGC, chunk reset 19.2 s/0 B; Zephyron T02 8/8 (TLS 0.319–0.493) on rr2 but 7/8 + 0.58–0.70 s TLS on rr1.
+sc qc error 1734 appears when ImagePath is >~4 KB; target ≤3950. sc query/Get-Service still work.
+sudo.exe exists but reports “Sudo отключен”; EnableLUA=1, ConsentPromptBehaviorAdmin=5; Administrators group is deny-only at Medium integrity.
+Chrome network process PID 14148 runs --disable-quic; system proxy disabled; no global IPv6.
+nginx logs showed TV (192.168.0.100) upstream errors to 142.251.x / 173.194.164.210 before it stopped; restart restored service.
+yt-dlp is available as python -m yt_dlp (2026.11.23); aioquic 1.9.2 installed; curl 8.22 Schannel; git absent.
+_zapret_rnd currently has state\ + zephyron_repo.json + new src\ downloads; final cleanup must keep only state\.
