@@ -1,76 +1,36 @@
-Objective
-Independently research Dom.ru (ER-Telecom, Rostov-on-Don) TSPU DPI and deliver a Flowseal-class zapret2 (winws2.exe) product with original Lua engines that bypasses YouTube 4K (incl. foreign GGC), Discord, Cloudflare (no 16 KB freeze) and games without VPN.
-Immediate goal: finish testing all 6 strategies, install the winner via service.bat, verify live, clean temp, and report why the service used to be slower than direct runs.
-Requirements
-NEVER delete/alter/stop: C:\Program Files (x86)\Acrylic DNS Proxy\ (AcrylicDNSProxySvc, 53), C:\AcrylicUpstream\AcrylicConsole.exe (task AcrylicUpstream, 5300), C:\Program Files (x86)\nginx-1.31.10 (nginx.exe, 443). They must remain working.
-Do NOT delete C:\Users\ilya\Documents\zapret_Flowseal_WINWS2_Pack or C:\Users\ilya\Documents\_zapret_rnd\state\.
-Preserve Radmin VPN exclusions in lists\list-exclude-user.txt (radmin.com, radmin-vpn.com, famatech.com, radmin-club.com) and lists\ipset-exclude-user.txt (26.0.0.0/8, 185.104.45.0/24, 195.211.101.0/24).
-All root .bat files uniform Flowseal style: @echo off, chcp 65001 > nul, auto-admin elevation, cd /d "%~dp0", calls to service.bat status_zapret, load_game_filter, load_user_lists, set "BIN=%~dp0bin\", set "LISTS=%~dp0lists\", set "LUA=%~dp0lua\", cd /d "%BIN%", multiline start "zapret: %~n0" /min "%BIN%winws2.exe" ... using %BIN%/%LISTS%/%LUA%.
-Required strategies: general (DOMRU-1 T10 ULTRA).bat, general (DOMRU-2 T08 WIDE-GGC).bat (GGC pre on 188.234.128.0/17,173.194.0.0/16,74.125.0.0/16,142.250.0.0/15,172.217.0.0/16,209.85.128.0/17,216.58.192.0/19 + QUIC drop), general (DOMRU-3 4K-ADAPTIVE).bat, general (DOMRU-4 HOSTNAME-ONLY).bat (rnd_fastack only via googlevideo.com), general (DOMRU-5 ZEPHYRON-CLASSIC).bat (T02, no --wf-tcp-in=443), general (DOMRU-6 FLOWSEAL-ALT14).bat.
-service.bat: 1 Install (scan general*.bat, robust arg parsing incl. ^, quotes, %BIN%, %LISTS%, %LUA%, %GameFilterTCP%, %GameFilterUDP%; remove old; install zapret Automatic; store active strategy in registry; start; verify winws2 alive after 2 s), 2 Remove Services (stop/delete zapret, kill winws2, clean WinDivert, WinDivert14, Monkey), 3 Check Status (zapret, active strategy, winws2, driver, Acrylic 53/5300, nginx 443), 4 Game Filter, 5 IPSet Filter none/loaded/any, 6 Run Diagnostics (TCP timestamps, conflicting apps, Radmin exclusions, Acrylic/nginx), 7 Run Tests.
-utils\test zapret.ps1 + utils\targets.txt: run all/one general*.bat, auto restart/cleanup, test YouTube page + i.ytimg.com, GGC /generate_204 series (% success + median TLS), real video-chunk MB/s, Discord (discord.com, gateway, cdn, discord.media), Cloudflare 5 MB (no 16 KB freeze), QUIC drop; print table and save reports in utils\test_results\.
-ImagePath must stay below Windows SCM limit (~3950 chars) so sc qc zapret works without error 1734.
-Final: install best strategy via service.bat, measure on running service, verify double-click .bat also works with service stopped, confirm zapret RUNNING + Acrylic/AcrylicConsole/nginx working, clean _zapret_rnd except state\, produce final report (cause of service-vs-tests regression, Run Tests table for all general*.bat, file cheat sheet).
-Decisions
-Winner = DOMRU-6 FLOWSEAL-ALT14 (byte-identical Flowseal ALT14 structure + Dom.ru QUIC drop incl. 188.234.128.0/17). Measured: GGC 8/8 twice and 4/4, TLS 0.034–0.039 s, 10 MB burst 38.8–47.5 MB/s, segmented 5×1 MB = 9.7 MB/s, Discord 4/4, CF 3.8–8.2 MB/s, QUIC dropped.
-DOMRU-1/2/4/5 (wssize scale=1 + fast-ACK) are capped ≈9.3–9.5 MB/s burst and 2.6–2.7 MB/s segmented; TLS ≈0.28 s. DOMRU-3 (scale=2 + fast-ACK) is 13.9 MB/s burst / 2.9 MB/s segmented; all work 100%.
-Sustained 40 MB single-range transfer converges to ~4 MB/s for every strategy → server/TSPU per-flow throttle; the real differentiator is handshake latency and per-chunk bursts, so DOMRU-6 wins.
-domru_window.lua (custom scale=2 engine) was rejected: it blackholed all Google TCP (page 000/20 s, GGC 0/5). DOMRU-3 was rebuilt on the proven wssize-compensate + rnd_fastack + wssize:wsize=1:scale=2.
-IP Quic/IP TLS sections removed from all strategies (collateral slowdowns); ipset-all.txt stays 0 bytes (mode none); GameFilter uses port-12 sentinel.
-Service ImagePath written via Win32 P/Invoke CreateServiceW/ChangeServiceConfigW with --chdir (bare, resolves to EXEDIR) and relative ..\lua\/..\lists\; trims --name= labels, inert ipset sections, redundant googlevideo profile, disabled GameFilter stanzas.
-Root cause of old "service slower than tests": QUIC-drop profile omitted 188.234.128.0/17 (Rostov GGC video subnet) so Chrome fell back to throttled HTTP/3; plus 4863-char ImagePath → sc qc 1734, orphan Monkey driver, nginx stopped.
-service.bat gained a silent install "<file>" entry point (goes through :install_from_arg) and persistent elevation (:elevate forwards %* via ZAPRET_BAT/ZAPRET_ARGS).
-Work State
-Completed
-All 6 strategies regenerated and verified (UAC line Start-Process -FilePath '%~f0' -Verb RunAs; args 2998–4020 bytes).
-utils\targets.txt created with fresh 4K URL (format 315, rr2---sn-xguxaxjvh-8v1s.googlevideo.com).
-utils\test zapret.ps1 written and validated: page/i.ytimg/GGC/Discord/CF/QUIC + 10 MB burst + 5×1 MB segmented probe, JSON+MD reports; modes -Only, -SkipStart -Label, -Restore, -RefreshTargets, -GGCAttempts, -ChunkMB, -GapSeconds.
-Three full test runs completed (all 6) plus repeated DOMRU-6 and DOMRU-3 runs; reports in utils\test_results\.
-Bugs fixed in install_service.ps1: IndexOf→LastIndexOf('winws2.exe"'); $args parameter renamed $argLine; [NullString]::Value for NULL P/Invoke args; $Root normalized via Resolve-Path; added -DryRun.
-service.bat converted LF→CRLF (cmd label lookup was broken); -Root "%~dp0" → -Root "%~dp0."; silent install path uses delayed expansion for parentheses in filenames.
-DOMRU-6 installed successfully: zapret RUNNING, PID 19524, ImagePath 2213 chars, sc qc OK, AUTO_START, DomRuStrategy=general (DOMRU-6 FLOWSEAL-ALT14).bat, utils\active_strategy.txt written.
-Live service measured: page 200/0.83 s, GGC 4/4 TLS 0.039, burst 38.79 MB/s, segmented 8.9 MB/s, Discord 4/4, CF 7.8, QUIC dropped.
-Active
-Recovering from a hung verification job (019): manual .bat launched winws2 PID 7364 which inherited the stdout pipe and blocked the elevated runner (PID 21096) and job PowerShell (PID 17388). Service is currently STOPPED; manual winws2 7364 still running.
-recovery.ps1 written to kill 17388/7364/21096, move queue\019-verify-live.ps1 to done\019-verify-live.ps1.skipped, and start a fresh elevated runner — needs one UAC approval to launch.
-Job 020-verify-live.ps1 still to be written/queued: start service, measure live, stop service, run manual bat via Start-Process (never pipe), measure, kill manual winws2, restart service, verify infra.
-Blocked
-Killing elevated winws2 PID 7364 / runner 21096 requires UAC elevation (UAC ConsentPromptBehaviorAdmin=5, secure desktop). Recovery helper must be launched with Start-Process -Verb RunAs.
-Next Move
-Launch C:\Users\ilya\AppData\Local\Temp\opencode\zrnd\recovery.ps1 via Start-Process powershell -Verb RunAs; confirm recovery.txt and new alive.txt.
-Queue 020-verify-live.ps1: sc start zapret → -SkipStart -Label service-DOMRU6 measure → sc stop zapret → kill winws2 → Start-Process cmd /c "general (DOMRU-6 FLOWSEAL-ALT14).bat" (no pipes) → wait winws2 → -SkipStart -Label manual-bat-DOMRU6 → kill manual winws2 → sc start zapret → verify RUNNING + sc qc + winws2 + Acrylic 53/5300 + nginx 443.
-Confirm service.bat menu paths 2/3/6/7 (Remove/Status/Diagnostics/Tests) do not disturb Acrylic/nginx; verify Monkey/WinDivert cleanup logic.
-Clean C:\Users\ilya\Documents\_zapret_rnd except state\; remove temp queue/runner files and $env:TEMP\yt*.json/yt4k.url.
-Update FINAL_REPORT.md/REPORT.md with root cause, full general*.bat Run Tests table, DOMRU-6 rationale, file cheat sheet; mark domru_window.lua as experimental/unused.
-Relevant Files
-C:\Users\ilya\Documents\zapret_DomRu_RnD\service.bat: 7-item manager + silent install "<file>"; CRLF, ASCII.
-C:\Users\ilya\Documents\zapret_DomRu_RnD\utils\install_service.ps1: parser/trimmer/P-Invoke installer; -DryRun.
-C:\Users\ilya\Documents\zapret_DomRu_RnD\utils\test zapret.ps1: strategy tester (table + JSON/MD).
-C:\Users\ilya\Documents\zapret_DomRu_RnD\utils\targets.txt: probe URLs incl. 4K VIDEO_URL.
-C:\Users\ilya\Documents\zapret_DomRu_RnD\utils\_build_strategies.ps1: generator for all 6 bats.
-C:\Users\ilya\Documents\zapret_DomRu_RnD\general (DOMRU-6 FLOWSEAL-ALT14).bat: installed winner.
-C:\Users\ilya\Documents\zapret_DomRu_RnD\utils\test_results\: all run/measure reports.
-C:\Users\ilya\Documents\zapret_DomRu_RnD\lua\domru_window.lua: experimental rejected engine (unused by DOMRU-3).
-C:\Users\ilya\Documents\zapret_DomRu_RnD\lua\rnd_fastack.lua: fast-ACK engine for DOMRU-1/2/3/4.
-C:\Users\ilya\Documents\zapret_DomRu_RnD\lua\wssize-compensate.lua: window compensation (multiplier 2^(shift-1), capped 65535).
-C:\Users\ilya\AppData\Local\Temp\opencode\zrnd\runner.ps1: elevated job server (queue\*.ps1 → done\*.out.txt).
-C:\Users\ilya\AppData\Local\Temp\opencode\zrnd\recovery.ps1: kills stuck PIDs 17388/7364/21096, restarts runner.
-C:\Users\ilya\Documents\zapret_DomRu_RnD\lists\: lists/ipsets incl. Radmin exclusions (preserve).
-C:\Users\ilya\Documents\_zapret_rnd\state\C_zapret_BEFORE.zip: rollback snapshot (keep).
-C:\Users\ilya\Documents\zapret_DomRu_RnD_FIXED_v2\zapret_DomRu_RnD\: old (previous) service target.
-Important Context
-zapret service ImagePath (2213): "C:\Users\ilya\Documents\zapret_DomRu_RnD\bin\winws2.exe" --chdir --wf-tcp-out=80,443,2053,2083,2087,2096,8443,12 --wf-udp-out=...,12 ... (port 12 = disabled GameFilter sentinel).
-Current state: zapret STOPPED; manual elevated winws2 PID 7364 running DOMRU-6; blocked runner 21096 and job 17388 must be killed; new runner needed.
-Hung-job cause: & cmd.exe /c "bat" *>&1 | Out-File hangs because start /min winws2 inherits the pipe; always use Start-Process cmd.exe -ArgumentList '/c', '"bat"' for bats.
-Batch files must be CRLF; LF-only breaks call :label in cmd.
-Build-ImagePath previously always empty because a PowerShell function parameter was named $args (automatic variable) — fixed.
-$null in P/Invoke becomes empty string → OpenSCManager fails with error 123; use [NullString]::Value.
-TSPU blackholes after 6–8 rapid GGC handshakes — keep -GapSeconds 12–15, GGC attempts ≤5.
---debug=@file collapses throughput (~146 KB/s); never use in benchmarks/service configs.
-sudo.exe disabled; shell is Medium integrity; UAC prompt required for elevation.
-Chrome has --disable-quic; system proxy disabled; no global IPv6; yt-dlp 2026.11.23; aioquic 1.9.2; curl 8.22 Schannel; ffmpeg availability unverified.
-wssize:wsize=1:scale=1 → 131070 B ceiling (~9.5 MB/s at ~14 ms RTT); scale=2 → 262140 B (measured 13.9 MB/s burst).
-Test target video format 315 (2160p, ~17 Mbps, rr2---sn-xguxaxjvh-8v1s.googlevideo.com); manifest.googlevideo.com → 64.233.162.x (outside narrow pre).
-Old service was byte-identical to tests\T10_final.args and measured 9.48 MB/s, proving winws2/service itself is not slow.
-Monkey kernel driver from zapret_Flowseal_WINWS2_Pack\bin\Monkey64.sys was RUNNING/Disabled; Remove Services deletes WinDivert, WinDivert14, Monkey.
-sc qc zapret exits 0 now (ImagePath 2213); old 4863-char ImagePath caused 1734.
+Итог
+Победитель установлен: general (DOMRU-6 FLOWSEAL-ALT14).bat
+
+Параметр	Значение
+Служба zapret	RUNNING, AUTO_START
+ImagePath	2213 символов, sc qc → OK
+winws2	PID 4032
+Стратегия в реестре	DomRuStrategy = general (DOMRU-6 FLOWSEAL-ALT14).bat
+Acrylic 53/5300, nginx 443	RUNNING (не тронуты)
+Результаты «Run Tests» (10 МБ + 5×1 МБ)
+Стратегия	YouTube	GGC	GGC TLS	Video	Seg 5×1M	Discord	CF	QUIC
+DOMRU-1 T10 ULTRA	200/0.60s	4/4	0.279	9.27 MB/s	2.6	4/4	11.5	dropped
+DOMRU-2 WIDE-GGC	200/1.15s	4/4	0.280	9.50	2.7	4/4	7.2	dropped
+DOMRU-3 4K-ADAPTIVE	200/1.34s	4/4	0.280	13.92	2.9	4/4	7.0	dropped
+DOMRU-4 HOSTNAME-ONLY	200/0.66s	4/4	0.276	9.23	2.6	4/4	7.9	dropped
+DOMRU-5 ZEPHYRON	200/0.56s	4/4	0.321	9.01	2.4	4/4	8.7	dropped
+DOMRU-6 ALT14	200/0.69s	4/4	0.035	44.66	9.7	4/4	3.8	dropped
+Живой замер службы (после переустановки): YouTube 200/0.57s, GGC 4/4 TLS 0.046, burst 39.9 MB/s, seg 8.7 MB/s, Discord 4/4, CF 9.2, QUIC dropped.
+
+Почему раньше «служба была медленнее тестов»
+Сам winws2/служба не медленные (старая служба, равная T10_final.args, давала те же 9.48 MB/s). Причина была в конфиге:
+
+QUIC-drop не покрывал 188.234.128.0/17 (ростовская видео-подсеть GGC) → Chrome уходил в троттлящий HTTP/3 вместо быстрого TCP.
+ImagePath 4863 символа → sc qc падал с 1734, sc config искажал аргументы.
+Осиротевший драйвер Monkey + остановленный nginx.
+Что ещё проверено
+Ручной .bat при остановленной службе работает: 200/1.32s, GGC 4/4 TLS 0.050, burst 42.2 MB/s.
+Remove → Reinstall: удаляет zapret/winws*/WinDivert*/Monkey, очищает драйверы; Acrylic/nginx живы; повторная установка → RUNNING, WinDivert пересоздан.
+Все 6 стратегий устанавливаемы (-DryRun: ImagePath 2213–3199 < лимита).
+Очистка и документация
+_zapret_rnd → только state\ (1.78 МБ, rollback-снимок сохранён).
+Удалены %TEMP%\yt.json, yt4k.url, рабочая очередь тестов.
+Radmin-исключения дедуплицированы (все записи на месте, findstr RC=0).
+Устаревшие 001_/002_/003_ и старые скрипты → archive\.
+Обновлены FINAL_REPORT.md (полный отчёт), REPORT.md (блок «Обновление 2026-12-01»), README.md.
+В корне теперь только единый набор: 6 × general (DOMRU-*).bat + service.bat.
