@@ -1,36 +1,137 @@
-Итог
-Победитель установлен: general (DOMRU-6 FLOWSEAL-ALT14).bat
+================================================================================
+РЕЖИМ ПОЛНОЙ АВТОНОМИИ И МАКСИМАЛЬНОЙ ГЛУБИНЫ ИНЖЕНЕРИИ
+================================================================================
+Владелец отошёл от компьютера. У тебя ПОЛНАЯ свобода действий на ПК:
+- НЕ останавливайся, НЕ задавай вопросов, НЕ проси подтверждений и НЕ пиши «если хотите, я могу…».
+- Действуй как автономный senior network / DPI-инженер: сам исследуй текущие файлы, сам диагностируй узкие места, сам пиши Lua-модули и батники, сам запускай тесты с правами администратора через Start-Process, сам разбирай провалы в логах и докручивай код в цикле до тех пор, пока ВСЕ поставленные цели не будут выполнены и подтверждены живыми замерами.
+- Если какой-то метод не проходит тест — НЕ оставляй заглушку и НЕ списывай на «особенности провайдера», а выясняй причину (RST, таймаут, 16 КБ фриз, TLS alert, дроп UDP, срез окна, кривой TTL/seq/ack/ts) и переделывай до полностью рабочего состояния.
 
-Параметр	Значение
-Служба zapret	RUNNING, AUTO_START
-ImagePath	2213 символов, sc qc → OK
-winws2	PID 4032
-Стратегия в реестре	DomRuStrategy = general (DOMRU-6 FLOWSEAL-ALT14).bat
-Acrylic 53/5300, nginx 443	RUNNING (не тронуты)
-Результаты «Run Tests» (10 МБ + 5×1 МБ)
-Стратегия	YouTube	GGC	GGC TLS	Video	Seg 5×1M	Discord	CF	QUIC
-DOMRU-1 T10 ULTRA	200/0.60s	4/4	0.279	9.27 MB/s	2.6	4/4	11.5	dropped
-DOMRU-2 WIDE-GGC	200/1.15s	4/4	0.280	9.50	2.7	4/4	7.2	dropped
-DOMRU-3 4K-ADAPTIVE	200/1.34s	4/4	0.280	13.92	2.9	4/4	7.0	dropped
-DOMRU-4 HOSTNAME-ONLY	200/0.66s	4/4	0.276	9.23	2.6	4/4	7.9	dropped
-DOMRU-5 ZEPHYRON	200/0.56s	4/4	0.321	9.01	2.4	4/4	8.7	dropped
-DOMRU-6 ALT14	200/0.69s	4/4	0.035	44.66	9.7	4/4	3.8	dropped
-Живой замер службы (после переустановки): YouTube 200/0.57s, GGC 4/4 TLS 0.046, burst 39.9 MB/s, seg 8.7 MB/s, Discord 4/4, CF 9.2, QUIC dropped.
+================================================================================
+СРЕДА И БАЗОВАЯ ИНФРАСТРУКТУРА
+================================================================================
+- Рабочая директория: C:\Users\ilya\Documents\zapret_DomRu_RnD
+- Движок: Zapret 2 v1.0.8 (bin\winws2.exe, lua_compat_ver 6, WinDivert.dll, WinDivert64.sys, cygwin1.dll).
+- Особенности v1.0.8, которые уже доступны и можно/нужно использовать в Lua:
+  - В lua\zapret-lib.lua добавлены: u16add, ipfrag frag_off, обновлённый TLS-парсер, dissect_url.
+  - В lua\zapret-antidpi.lua функция rst теперь проверяет направление (direction).
+  - Доступен --ipcache-hostname=1 и --wf-tcp-empty=1.
+- Уже существующие кастомные модули и утилиты в проекте (сначала прочитай их, чтобы переиспользовать лучшее и увидеть их слабые места):
+  - lua\rnd_fastack.lua
+  - lua\wssize-compensate.lua
+  - lua\wssize-compensate-2.0.lua
+  - lua\wssize-retry.lua
+  - lua\smart_domru_turbo.lua
+  - lua\quic-upgrade.lua (и другие кастомные модули/blobs в lua\)
+  - utils\test zapret.ps1, utils\tail_ab.ps1, utils\nginx_ab.ps1, service.bat
+- Провайдер и сеть:
+  - Дом.ру (Эр-Телеком), Ростов-на-Дону.
+  - GGC-кластер: ertelecom-voz1, локальная видеоподсеть 188.234.128.0/17 (например, 188.234.138.173 / 174).
+  - Локальный IP ПК динамический (НЕ зашивай конкретный IP ПК в конфиги).
+  - Текущий активный пресет в службе zapret: general (DOMRU-11 ALT14-2026).bat.
 
-Почему раньше «служба была медленнее тестов»
-Сам winws2/служба не медленные (старая служба, равная T10_final.args, давала те же 9.48 MB/s). Причина была в конфиге:
+================================================================================
+КРАСНЫЕ ЛИНИИ (ЧТО ЗАПРЕЩЕНО ЛОМАТЬ)
+================================================================================
+1. Инфраструктура Smart TV (LG webOS 43UP77006LB) и Split-DNS ДОЛЖНА остаться полностью рабочей:
+   - Acrylic DNS Proxy (C:\Program Files (x86)\Acrylic DNS Proxy\, слушает 0.0.0.0:53, Split-DNS: MagicDNS 217.144.190.216 / 109.120.187.249 / DoH https://dns.magicdns.ru/dns-query только для AI-доменов, чистый Cloudflare/Google для остального, разрешены 127.0.0.1 и ТВ 192.168.0.100).
+   - AcrylicUpstream (C:\AcrylicUpstream\AcrylicConsole.exe, слушает 127.0.0.1:5300, задача AcrylicUpstream).
+   - nginx-1.31.10 (C:\Program Files (x86)\nginx-1.31.10\nginx.exe, порт 443, stream ssl_preread on, resolver 127.0.0.1:5300, задача nginx-autostart).
+   - НЕ останавливай и НЕ перенастраивай Acrylic и nginx (только проверяй в конце, что оба живы и отдают 200 / резолвят).
+2. Исключения Radmin VPN:
+   - lists\list-exclude-user.txt: radmin.com, radmin-vpn.com, famatech.com, radmin-club.com
+   - lists\ipset-exclude-user.txt: 26.0.0.0/8, 185.104.45.0/24, 195.211.101.0/24
+   - Если в lists\*-user.txt накопились дубликаты строк из-за прошлых перезаписей — аккуратно дедуплицируй, сохранив все уникальные записи и исключения Radmin.
+3. Не удаляй бэкапы в C:\Users\ilya\Documents\_zapret_rnd\state\ и C:\Users\ilya\Documents\zapret_Flowseal_WINWS2_Pack. Перед началом масштабных правок сделай свежий бэкап текущих lua\, lists\ и батников в _zapret_rnd\state\.
+4. Длина ImagePath службы zapret строго <= 3950 символов (обязательно используй --chdir и относительные пути в батниках и service.bat), иначе sc qc zapret падает с ошибкой 1734.
+5. Подтверждённые грабли Дом.ру (повторять ЗАПРЕЩЕНО):
+   - НЕ используй IP-фрагментацию (ipfrag) — на Дом.ру она роняет GGC до 0/5 и убивает коннект.
+   - НЕ используй tcp_ts_up на Google-хостах — вызывает curl (35); вместо него используй tcp_ts=-600000.
+   - НЕ оставляй --debug=@file в рабочих конфигах или тестах скорости (режет скорость до ~146 КБ/с).
+   - НЕ запускай start /min winws2.exe с пайпом stdout/stderr (*>&1 | Out-File) в PowerShell — раннер повиснет на унаследованном дескрипторе; запускай батники и winws2 исключительно через Start-Process.
 
-QUIC-drop не покрывал 188.234.128.0/17 (ростовская видео-подсеть GGC) → Chrome уходил в троттлящий HTTP/3 вместо быстрого TCP.
-ImagePath 4863 символа → sc qc падал с 1734, sc config искажал аргументы.
-Осиротевший драйвер Monkey + остановленный nginx.
-Что ещё проверено
-Ручной .bat при остановленной службе работает: 200/1.32s, GGC 4/4 TLS 0.050, burst 42.2 MB/s.
-Remove → Reinstall: удаляет zapret/winws*/WinDivert*/Monkey, очищает драйверы; Acrylic/nginx живы; повторная установка → RUNNING, WinDivert пересоздан.
-Все 6 стратегий устанавливаемы (-DryRun: ImagePath 2213–3199 < лимита).
-Очистка и документация
-_zapret_rnd → только state\ (1.78 МБ, rollback-снимок сохранён).
-Удалены %TEMP%\yt.json, yt4k.url, рабочая очередь тестов.
-Radmin-исключения дедуплицированы (все записи на месте, findstr RC=0).
-Устаревшие 001_/002_/003_ и старые скрипты → archive\.
-Обновлены FINAL_REPORT.md (полный отчёт), REPORT.md (блок «Обновление 2026-12-01»), README.md.
-В корне теперь только единый набор: 6 × general (DOMRU-*).bat + service.bat.
+================================================================================
+ЗАДАЧА 1. ГЛУБОКАЯ ДИАГНОСТИКА И ПОЛНАЯ ПОЧИНКА DISCORD
+(ЗВОНКИ, ВИДЕОЗВОНКИ, ДЕМКА / GO LIVE, GATEWAY, CDN, MEDIA)
+================================================================================
+Проблема сейчас: на текущей конфигурации DOMRU-11 Discord работает нестабильно — лагают и фризят голосовые каналы, видеозвонки, демонстрация экрана (Go Live) и общая связь с серверами Discord.
+
+Что ты должен проверить и исправить:
+1. Проведи аудит всех текущих правил Discord в DOMRU-11 и списков доменов/IP:
+   - Сейчас в DOMRU-11:
+     * Discord Voice: `--filter-udp=19294-19344,50000-50100 --filter-l7=discord,stun --payload=discord_ip_discovery,stun --lua-desync=fake:blob=quic_google2:repeats=5 --lua-desync=fake:blob=ACTIVE_DISCORD:repeats=2`
+       -> Проблемы: нет `ip_autottl`; нет full-stream `udplen` на весь голосовой/видео/Go Live поток (из-за чего ТСПУ режет/шейпит медиапоток после стартового STUN/IP Discovery, вызывая фризы демки, видео и ошибку 2012); обработка ограничена только `--payload=discord_ip_discovery,stun` и узким диапазоном портов `50000-50100` (если клиент или WebRTC уходит выше 50100 или шлёт RTP/DTLS/SRTP пакеты, они идут мимо десинхронизации).
+     * Discord Media: `--filter-tcp=2053,2083,2087,2096,8443 --hostlist-domains=discord.media --payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:tls_mod=rnd,dupsid,sni=www.google.com:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=7 --lua-desync=multidisorder:pos=1,midsld`
+       -> Проблемы: `tcp_seq=-10000:tcp_ack=-66000` без `tcp_ts=-600000` и без `circular`-фолбэка может вызывать нестабильность на части эндпоинтов Cloudflare/Discord Media; нет защиты от 16 КБ-фриза; нет учёта `cloudflare-ech.com`.
+     * Domain TLS (`list-general.txt`, куда входят `discord.com`, `discord.gg`, `discordapp.com`, `discordapp.net`, `discordcdn.com`, `discordstatus.com`, `dis.gd` и Cloudflare): `--lua-desync=fake:blob=stun2:tcp_seq=-10000:tcp_ack=-66000:repeats=3 --lua-desync=fake:blob=tls_sochi_park:tcp_seq=-10000:tcp_ack=-66000:repeats=6 --lua-desync=multidisorder:pos=1,midsld`
+       -> Проблемы: статическая схема без `circular`-переключения при RST/таймаутах, без `tcp_ts=-600000`, без 16 КБ-фикса, возможные конфликты с ECH (`cloudflare-ech.com`).
+2. Собери железобетонный стек для Discord (и отдельный Lua-модуль для него):
+   - Голос, видеозвонки и Go Live (UDP):
+     * Проверь и расширь `--wf-udp-out` и фильтры для Discord UDP (включая `19294-19344, 50000-50100` и при необходимости широкий диапазон `50000-65535` с фильтрацией по L7 `discord,stun` / `dtls` / RTP, чтобы не задеть лишний трафик, но покрыть все голосовые и видео-сессии).
+     * Реализуй корректный full-stream `udplen` (на основе практик Zephyron 2.0.1: `udplen:increment=2:min=64` или адаптивное дополнение длины на весь поток без обрезки по `--out-range`, чтобы ТСПУ не детектировал WebRTC/Go Live по длине/сигнатуре) + `ip_autottl` + `fake` (`quic_google2`, `ACTIVE_DISCORD`, `stun`).
+     * Убедись, что `discord_ip_discovery`, `stun` и последующие медиапакеты не дропаются, не дублируются с поломкой сокета и не упираются в высокий джиттер.
+   - Gateway (`wss://gateway.discord.gg`), API, Web, CDN, `discord.media` и Cloudflare:
+     * Сделай `circular`-стратегию с автоматическим переключением при сбоях (например, цикл: `hostfakesplit_multi` <-> `stun2 + tls_sferum + seqovl=664` <-> `fake + tcp_ts=-600000 + multidisorder:pos=1,midsld`).
+     * Добавь защиту от 16 КБ зависания Cloudflare (`sni=ya.ru:tcp_ts=-600000 + multisplit:pos=1,midsld` или `seqovl`).
+     * Проверь домены `discord.com`, `gateway.discord.gg`, `cdn.discordapp.com`, `media.discordapp.net`, `images-ext-1.discordapp.net`, `discord.media`, `discord.gg`, `dis.gd`, `discordstatus.com`, а также корректно обработай `cloudflare-ech.com` (через `--hostlist-exclude-domains=cloudflare-ech.com` или отдельный профиль, чтобы ECH не ломал TLS-рукопожатие).
+
+================================================================================
+ЗАДАЧА 2. МАКСИМАЛЬНАЯ ПРОКАЧКА YOUTUBE И GOOGLE
+================================================================================
+Прокачай YouTube до уровня лучших решений (`Zephyron 2.0.1` + `Flowseal 2.0.0` + собственные наработки под Дом.ру):
+1. Полное покрытие критических доменов YouTube (частая причина вечной загрузки и «крутящегося колеса» даже при живом `googlevideo.com`):
+   - `youtube.com`, `www.youtube.com`, `m.youtube.com`, `youtu.be`
+   - `googlevideo.com` (+ IP-подсети GGC `188.234.128.0/17` и Google)
+   - `i.ytimg.com`, `s.ytimg.com`, `yt3.ggpht.com`, `yt4.ggpht.com`, `youtubei.googleapis.com`, `jnn-pa.googleapis.com`
+   - `static.doubleclick.net`, `googleads.g.doubleclick.net` (без их чистого прохода плеер YouTube часто зависает до старта видео).
+2. Умный `video-guard` (защита от мёртвых/заблокированных GGC-нод):
+   - Напиши PowerShell/Lua-инструмент `utils\video-guard.ps1` (и при желании интегрируемый триггер/сервисный скрипт), который проверяет доступные IP `*.googlevideo.com` (включая локальные `188.234.128.0/17` и глобальные GGC), выявляет мёртвые/заблоченные/режущие скорость в 0 ноды (таймаут TLS или срез ниже порога) и умеет безопасно изолировать их (например, через управляемый блок в `C:\Windows\System32\drivers\etc\hosts` с чёткими маркерами `# BEGIN ZAPRET VIDEO-GUARD` / `# END ZAPRET VIDEO-GUARD` и возможностью мгновенного отката/очистки), чтобы YouTube сразу брал живые ноды без вечной буферизации.
+3. Lua-оптимизация под 4K / SABR на Дом.ру:
+   - Проанализируй и улучши `ws-disorder2`, `wssize_first_retry`, `zy-video-window` (`scale=1` / плавный ramp окна без падения до 5 КБ/с на Windows), `wssize-compensate-2.0`, `smart_domru_turbo` и `rnd_fastack`.
+   - Проверь, что лучше даёт скорость на текущем ТСПУ Дом.ру: точечный `QUIC drop` (по `188.234.128.0/17` и Google IP) или гибридный `quic-upgrade` / `fake_quic`, и оставь оптимальный режим в основном пресете, а альтернативу — в одном из отдельных пресетов.
+
+================================================================================
+ЗАДАЧА 3. СОЗДАТЬ И РЕАЛЬНО ПРОВЕРИТЬ МИНИМУМ 10 РАЗНЫХ LUA-МЕТОДОВ ОБХОДА
+================================================================================
+Спроектируй, напиши в `lua\` (совместимо с `winws2 v1.0.8`, `lua_compat_ver 6`) и оформи в отдельные готовые `.bat`-пресеты `general (DOMRU-*).bat` **НЕ МЕНЕЕ 10 РАЗЛИЧНЫХ, ПОЛНОЦЕННО РАБОЧИХ МЕТОДОВ ОБХОДА**.
+Запрещено делать косметические копии одного батника с изменённым числом повторов. Каждый метод должен использовать свой Distinct-подход в Lua/десинхронизации:
+
+1. **DOMRU-M01-CIRCULAR**: Адаптивная `circular`-ротация стратегий (автопереключение при деградации/RST/таймауте) отдельно для контура Discord (Gateway/Media/CDN) и контура YouTube/GGC.
+2. **DOMRU-M02-HOSTFAKE-MULTI**: `hostfakesplit_multi` + `tcp_ts=-600000` (многосегментный разрыв SNI/Host в TLS ClientHello и HTTP Host без `tcp_ts_up`).
+3. **DOMRU-M03-WSDISORDER2**: `ws-disorder2` + `wssize_first_retry` (адаптивное сужение окна только на первый ретрай + сдвиг порядка сегментов без просадки 4K-скорости).
+4. **DOMRU-M04-ZYWINDOW**: `zy-video-window` (`scale=1` / динамический ramp TCP window под тяжелые 4K/SABR чанки и `wssize-compensate-2.0`).
+5. **DOMRU-M05-RNDFASTACK**: Улучшенный `rnd_fastack` (асинхронные фейки с рандомизацией + компенсация окна) для GGC и Cloudflare.
+6. **DOMRU-M06-SEQOVL-TLSREC**: `seqovl` (перекрытие TCP sequence numbers, например `seqovl=664` / адаптивный расчёт под длину ClientHello) + `tlsrec` split на границе TLS-записи.
+7. **DOMRU-M07-SYNDATA-DISORDER**: `syndata` / ранний подмес фейкового пейлоада + `multidisorder` по нескольким позициям (`pos=1,midsld,endhost`).
+8. **DOMRU-M08-16KB-UNFREEZE**: Специализированный метод против 16 КБ-фриза Cloudflare и Discord Media (`sni=ya.ru:tcp_ts=-600000 + multisplit:pos=1,midsld` + корректный обход ECH).
+9. **DOMRU-M09-DISCORD-WEBRTC-PRO**: Продвинутый Lua-модуль для UDP/WebRTC/Discord (полнопоточный `udplen` с адаптивным `increment`/`min`, `ip_autottl`, защита `discord_ip_discovery`, `stun` и RTP-потока для голоса/видео/Go Live + надёжный TCP-бэкбон).
+10. **DOMRU-M10-STATEKILL-V108**: Использование обновлённого в `v1.0.8` механизма `rst` с проверкой направления (`direction-aware`) / `fin` state-kill декой + `tls_sochi_park` / `stun2` / `tls_sferum`.
+11. **DOMRU-M11-QUIC-HYBRID**: Гибридный `quic-upgrade` / `fake_quic` (попытка пробить QUIC фейками/подменой с корректным откатом на TCP там, где QUIC глушится жёстко).
+12. **DOMRU-ULTIMATE-2026**: Итоговый флагманский пресет `general (DOMRU-ULTIMATE 2026).bat`, объединяющий лучшие и самые быстрые из проверенных Lua-модулей раздельно по профилям:
+    - Профиль YouTube / Google / `doubleclick.net` / `ytimg.com` (максимальная 4K-скорость без `curl 35`)
+    - Профиль Discord Voice / Video / Go Live (UDP full-stream без лагов и потери пакетов)
+    - Профиль Discord Gateway / Media / CDN (без 16 КБ фриза + `circular`-страховка)
+    - Профиль Cloudflare / общий `list-general.txt` (без поломки Smart TV `nginx:443` и с сохранёнными исключениями Radmin VPN).
+
+================================================================================
+ЗАДАЧА 4. АВТОМАТИЧЕСКОЕ ЖИВОЕ ТЕСТИРОВАНИЕ, УСТАНОВКА И ОТЧЁТ
+================================================================================
+1. Напиши/обнови единый комплексный тестовый раннер (например, `utils\bench_all_methods.ps1`), который для КАЖДОГО из 12 пресетов по очереди:
+   - Аккуратно запускает пресет (без пайпа stdout/stderr в PowerShell, через `Start-Process`, с паузой на прогрев WinDivert и чистым завершением после теста).
+   - Проверяет и замеряет вживую:
+     * **YouTube Web & Assets**: `https://www.youtube.com` (HTTP статус, TTFB), `https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg` (HTTP 200, время), `https://static.doubleclick.net` / `googleads.g.doubleclick.net` (отсутствие RST).
+     * **GGC 4K Speed**: TLS handshake к GGC (`188.234.128.0/17` / актуальный узел `googlevideo.com`), скачивание 10 МБ burst (МБ/с) и эмуляция 4K-чанкинга 5×1 МБ (МБ/с).
+     * **Discord TCP/TLS & 16KB Check**: `https://discord.com`, `https://gateway.discord.gg` (TLS + WebSocket handshake), `https://cdn.discordapp.com`, `https://media.discordapp.net` (включая загрузку > 64 КБ, чтобы 100% отловить 16 КБ-фриз).
+     * **Discord UDP / STUN / Voice Check**: отправка/проверка STUN-запроса или UDP-пакетов в целевой порт/сервер, проверка отсутствия ошибок/дропов правил `winws2` на `19294-19344` и `50000+`.
+     * **Cloudflare 16KB+ Check**: загрузка >= 2–5 МБ или 50 МБ через Cloudflare без зависания после 16 КБ.
+     * **Smart TV Check**: проверка что `Acrylic` (порты 53 и 5300) и `nginx` (порт 443) не задеты и отвечают штатно.
+2. По результатам прогона доработай любой метод, показавший сбой или низкую скорость, и прогони тест заново.
+3. Установи лучший проверенный пресет **`general (DOMRU-ULTIMATE 2026).bat`** в Windows-службу `zapret` (проверь `sc qc zapret`: `ImagePath <= 3950`, без ошибки 1734, статус `RUNNING`).
+4. Очисти все временные артефакты/логи в Temp и проверь финальное состояние:
+   - Служба `zapret` — `RUNNING`
+   - `Acrylic` (53 и 5300) — работают
+   - `nginx` (443) — работает
+   - `lists\list-exclude-user.txt` и `lists\ipset-exclude-user.txt` — Radmin-исключения на месте, дублей нет.
+5. Сформируй подробный финальный отчёт (в чат + обнови `REPORT.md`):
+   - Что именно было причиной лагов Discord (голос/видео/демка/связь) и как это устранено.
+   - Что внедрено для YouTube (включая `doubleclick.net`, `ytimg.com`, `video-guard`, Lua-ускорение 4K).
+   - Сводная таблица по всем 12+ методам: Название пресета | Lua-механика | YouTube / ytimg / doubleclick | GGC 10 МБ и 5×1 МБ (МБ/с) | Discord TCP/16KB + UDP | Cloudflare | Итог (PASS/FAIL).
